@@ -149,15 +149,18 @@ def get_temp_difference(img):
     # Find the closest climate data to the target imagery
     # Get all climate data within 3 days of target
     nearby_climates = daymet_climatology.filterDate(date.advance(-3,'days'), date.advance(3,'days'))
+    # Daily climate records are timestamped at 00:00 UTC of their day, while Landsat overpasses in the US are ~16:00-19:00 UTC,
+    #   so compare against the start of the image's calendar day (otherwise the following day's record is 'closest')
+    image_day = ee.Date.fromYMD(date.get('year'), date.get('month'), date.get('day'))
     # For each climate value, get time difference vs. target image
     def func_npv(clim_img):
         return clim_img.set(
             'time_difference',
-            ee.Number(clim_img.get('system:time_start')).subtract(img.get('system:time_start')).abs()
+            ee.Number(clim_img.get('system:time_start')).subtract(image_day.millis()).abs()
         )
     nearby_climates = nearby_climates.map(func_npv)
     # Sort by time difference (ascending)
-    nearby_climates.sort('time_difference')
+    nearby_climates = nearby_climates.sort('time_difference')
     # Add climate data (air temperature and relative land vs. air temperature) to input image
     new_img = (img.addBands(nearby_climates.first().select('tmax'))
                   .addBands(img.select('ST')
@@ -175,15 +178,18 @@ def get_temp_difference_1030(img):
     # Find the closest climate data to the target imagery
     # Get all climate data within 3 days of target
     nearby_climates = daymet_climatology.filterDate(date.advance(-3,'days'), date.advance(3,'days'))
+    # Daily climate records are timestamped at 00:00 UTC of their day, while Landsat overpasses in the US are ~16:00-19:00 UTC,
+    #   so compare against the start of the image's calendar day (otherwise the following day's record is 'closest')
+    image_day = ee.Date.fromYMD(date.get('year'), date.get('month'), date.get('day'))
     # For each climate value, get time difference vs. target image
     def func_npv(clim_img):
         return clim_img.set(
             'time_difference',
-            ee.Number(clim_img.get('system:time_start')).subtract(img.get('system:time_start')).abs()
+            ee.Number(clim_img.get('system:time_start')).subtract(image_day.millis()).abs()
         )
     nearby_climates = nearby_climates.map(func_npv)
     # Sort by time difference (ascending)
-    nearby_climates.sort('time_difference')
+    nearby_climates = nearby_climates.sort('time_difference')
     # Add climate data (air temperature and relative land vs. air temperature) to input image
     #   T_10:30 = T_max - 0.313 * (T_max - T_min)
     #   Note - if using a simple sinusoidal model for daily temp, this works out to T_min ~ 4:00 AM
@@ -206,15 +212,18 @@ def get_temp_differnce_noancei(img):
     # Find the closest climate data to the target imagery
     # Get all climate data within 3 days of target
     nearby_climates = noa_ncei_climatology.filterDate(date.advance(-3,'days'), date.advance(3,'days'))
+    # Daily climate records are timestamped at 00:00 UTC of their day, while Landsat overpasses in the US are ~16:00-19:00 UTC,
+    #   so compare against the start of the image's calendar day (otherwise the following day's record is 'closest')
+    image_day = ee.Date.fromYMD(date.get('year'), date.get('month'), date.get('day'))
     # For each climate value, get time difference vs. target image
     def func_wls(clim_img):
             return clim_img.set(
                 'time_difference',
-                ee.Number(clim_img.get('system:time_start')).subtract(img.get('system:time_start')).abs()
+                ee.Number(clim_img.get('system:time_start')).subtract(image_day.millis()).abs()
             )
     nearby_climates = nearby_climates.map(func_wls)
     # Sort by time difference (ascending)
-    nearby_climates.sort('time_difference')
+    nearby_climates = nearby_climates.sort('time_difference')
     # Add climate data (air temperature and relative land vs. air temperature) to input image
     newimg = img.addBands(nearby_climates.first().select('tmax')) \
     .addBands(img.select('ST') \

@@ -79,8 +79,16 @@ def get_window_fit(input_collection, advance_window_width, following_window_widt
     window = window.merge(ee.ImageCollection(collection_median.multiply(ee.Image(0.0))
                                                             .mask(ee.Image(0)))
                                                             .cast(collection_median.bandTypes(), ['time', band_name]))
-    
-  
+
+    # Center time on the target date (time - target_time) before fitting
+    #   'time' is in absolute decimal years (~2000) stored as float32, so time^2 (~4e6) is quantized to ~0.25 yr^2,
+    #   which is larger than the curvature signal within a typical window (<0.03 yr^2). Centering keeps the
+    #   regressors small and well-conditioned. The fitted curve is mathematically unchanged, the slope / curvature
+    #   coefficients keep their meaning, and the prediction at the target date is simply the intercept.
+    def centerTime(img):
+        return img.addBands(img.select('time').subtract(ee.Image.constant(target_time)).rename('time'), overwrite=True)
+    window = window.map(centerTime)
+
     # ************************ Regression Fitting and Prediction ************************
     # Add squared day-of-year variable (for quadratic fit)
     def addTimeSquared(img):
@@ -111,11 +119,9 @@ def get_window_fit(input_collection, advance_window_width, following_window_widt
     linear_coeffs = linear_regression.select('coefficients').arrayFlatten(linear_bands)
     
     # Apply both regression models to predict the result at the target date
-    quadratic_prediction = (quadratic_coeffs.select('constant_'+band_name)
-                                     .add(quadratic_coeffs.select('time_'+band_name).multiply(ee.Image(target_time)))
-                                     .add(quadratic_coeffs.select('time_sq_'+band_name).multiply(ee.Image(target_time)).multiply(ee.Image(target_time))))
-    linear_prediction = (linear_coeffs.select('constant_'+band_name)
-                                     .add(linear_coeffs.select('time_'+band_name).multiply(ee.Image(target_time))))
+    #   Because time is centered on the target date (time = 0 there), each prediction is just the intercept
+    quadratic_prediction = quadratic_coeffs.select('constant_'+band_name)
+    linear_prediction = linear_coeffs.select('constant_'+band_name)
 
     # ************************ Choose Fit by Number of Scenes ************************
     # Get mask for cases when there is too little data, so regressions will be unreliable
@@ -148,17 +154,20 @@ def get_window_fit(input_collection, advance_window_width, following_window_widt
     neighborhood_max = window.select(band_name).max()
     neighborhood_stdev = window.select(band_name).reduce(ee.Reducer.stdDev())
     #    Here, using a Z-score threshold of 1.5 to remove predictions which are outliers relative to
-    #       temporal neighborhood window. If ((prediction - mean) > 1.5 * stdev), remove it (see below)
-    statistical_outlier_high = model_prediction_filtered.gt(neighborhood_median.add(neighborhood_stdev.multiply(ee.Number(1.5)))).unmask()
-    statistical_outlier_low = model_prediction_filtered.lt(neighborhood_median.subtract(neighborhood_stdev.multiply(ee.Number(1.5)))).unmask()
-    
+    #       temporal neighborhood window. If |prediction - median| > 1.5 * stdev, remove it (see below)
+    outlier_z_threshold = 1.5
+    upper_bound = neighborhood_median.add(neighborhood_stdev.multiply(outlier_z_threshold))
+    lower_bound = neighborhood_median.subtract(neighborhood_stdev.multiply(outlier_z_threshold))
+    statistical_outlier_high = model_prediction_filtered.gt(upper_bound).unmask()
+    statistical_outlier_low = model_prediction_filtered.lt(lower_bound).unmask()
+
     # If the point is too high or too low, replace it with:
-    #    median(neighborhood) +- 1.5 stdev(neighborhood) 
+    #    median(neighborhood) +- 1.5 stdev(neighborhood)
     # Direction of offset based on whether prediction was high or low relative to median
     bad_data_high = too_high_mask.add(statistical_outlier_high).gt(0)
     bad_data_low = too_low_mask.add(statistical_outlier_low).gt(0)
-    model_prediction_filtered = (model_prediction_filtered.multiply(bad_data_high.eq(0))).unmask().add(bad_data_high.multiply(neighborhood_median).add(neighborhood_stdev))
-    model_prediction_filtered = (model_prediction_filtered.multiply(bad_data_low.eq(0))).unmask().add(bad_data_low.multiply(neighborhood_median).subtract(neighborhood_stdev))
+    model_prediction_filtered = model_prediction_filtered.where(bad_data_high, upper_bound)
+    model_prediction_filtered = model_prediction_filtered.where(bad_data_low, lower_bound)
     
     # ************************ Return result ************************
     # Output results with median, day-of-year, and predicted value

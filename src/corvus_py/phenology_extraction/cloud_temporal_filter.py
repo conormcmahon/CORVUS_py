@@ -24,45 +24,58 @@ import ee
 #   Fits a linear regression (BAND_NAME ~ Time) to the neighbor dates
 #   If the target date is much different in NDVI than the neighbors, rule it a cloud
 #   Uses 2 input values to determine threshold differences beyond which a pixel is masked
+# Input images must contain a 'time' band in decimal years (see collection_building.add_time). Using absolute
+#   time rather than day-of-year keeps the series monotonic across year boundaries, so collections spanning
+#   more than one calendar year (e.g. a year padded by +-60 days) are handled correctly.
 def cloud_temporal_filter(pheno_in, band_name, threshold_low, threshold_high, num_padding_scenes = 0):
     
     # ----------------- Buffer Timeseries -----------------
     
+    # One year, in milliseconds (365.25 days, matching the definition of the 'time' band in add_time)
+    one_year_millis = 365.25*24*3600*1000
+
     # Extra scenes, from start of timeseries, to be folded onto end as a buffer
     def buffer_start(img):
-        img = img.addBands(srcImg=(img.select('DOY')
-                                      .add(ee.Image(365))
-                                      .rename('DOY')),
+        img = img.addBands(srcImg=(img.select('time')
+                                      .add(ee.Image(1))
+                                      .rename('time')),
                            overwrite=True)
         img = img.set('system:time_start', 
-                      ee.Number(img.get('system:time_start')).add(ee.Number(31536000000)))
+                      ee.Number(img.get('system:time_start')).add(ee.Number(one_year_millis)))
         return img
     first_few_scenes = pheno_in.limit(num_padding_scenes, 'system:time_start', True).map(buffer_start)
 
-    # Extra scenes, from start of timeseries, to be folded onto end as a buffer
+    # Extra scenes, from end of timeseries, to be folded onto start as a buffer
     def buffer_end(img):
-        img = img.addBands(srcImg=(img.select('DOY')
-                                      .subtract(ee.Image(365))
-                                      .rename('DOY')),
+        img = img.addBands(srcImg=(img.select('time')
+                                      .subtract(ee.Image(1))
+                                      .rename('time')),
                            overwrite=True)
         img = img.set('system:time_start', 
-                      ee.Number(img.get('system:time_start')).subtract(ee.Number(31536000000)))
+                      ee.Number(img.get('system:time_start')).subtract(ee.Number(one_year_millis)))
         return img
     last_few_scenes = pheno_in.limit(num_padding_scenes, 'system:time_start', False).map(buffer_end)
 
     # Combine leading and ending buffers with original dataset 
     def subset_bands_and_update_mask(img):
         return (img.updateMask(img.select(band_name).mask())
-                   .select([band_name, 'DOY']))
+                   .select([band_name, 'time']))
     pheno_buffered = (last_few_scenes.merge(pheno_in.merge(first_few_scenes))
                                      .sort('system:time_start')
                                      .map(subset_bands_and_update_mask))
 
     # ----------------- Find Preceding and Following Images for Each Image -----------------    
     
+    # Seed values used where a pixel has no unmasked neighbor before (or after) a scene: value 0, placed very far
+    #   away in time. With a distant zero-valued seed, the interpolated expectation is ~equal to the one real neighbor
+    #   (i.e. flat extrapolation from the nearest clear scene).
+    #   (The DOY version used DOY 0 and 365 here, which only make sense for a single-year collection.)
+    previous_seed_time = 0.0       # year 0
+    next_seed_time = 10000.0       # year 10000
+
     # The first scene is set to be 0
     first = ee.List([
-        ee.Image(0).addBands(ee.Image(0)).set('system:time_start', 0).select([0, 1], [band_name, 'DOY']).float()
+        ee.Image(0).addBands(ee.Image(previous_seed_time)).set('system:time_start', 0).select([0, 1], [band_name, 'time']).float()
     ])
 
     # Function which, at each index of an input ImageCollection, retains the most recent PREVIOUS image which was not masked
@@ -73,7 +86,7 @@ def cloud_temporal_filter(pheno_in, band_name, threshold_low, threshold_high, nu
             current_unmasked = image.select(band_name).mask()
             # Set the previous value for this scene to the previous image, OR
             #   to the value which WAS previous for that image if the previous image is masked
-            return (ee.List(running_list).add(ee.Image(image.select([band_name,'DOY']).unmask(None, False).multiply(current_unmasked)
+            return (ee.List(running_list).add(ee.Image(image.select([band_name,'time']).unmask(None, False).multiply(current_unmasked)
                                                 .add(previous.unmask(None, False).multiply(current_unmasked.Not())))))
     # Collection where each value is the most recent scene in the collection which was not masked
     previous_unmasked_scene = ee.List(pheno_buffered.iterate(get_previous_unmasked_scene, first))
@@ -90,7 +103,7 @@ def cloud_temporal_filter(pheno_in, band_name, threshold_low, threshold_high, nu
     
     # The last scene is set to be 0
     last = ee.List([
-        ee.Image(0).addBands(ee.Image(365)).set('system:time_start', 0).select([0, 1], [band_name, 'DOY']).float()
+        ee.Image(0).addBands(ee.Image(next_seed_time)).set('system:time_start', 0).select([0, 1], [band_name, 'time']).float()
     ])
     # Collection where each value is the next scene in the collection which was not masked
     next_unmasked_scene = ee.List(pheno_buffered.sort('system:time_start', False).iterate(get_previous_unmasked_scene, last))
@@ -122,9 +135,9 @@ def cloud_temporal_filter(pheno_in, band_name, threshold_low, threshold_high, nu
             # Get change between previous and following image values
             neighbor_change = next_scene.subtract(previous_scene)
             # Get the slope of change
-            slope = neighbor_change.select(band_name).divide(neighbor_change.select('DOY'))
+            slope = neighbor_change.select(band_name).divide(neighbor_change.select('time'))
             # Get the expected value for the target date
-            expected_value = ((current_scene.select('DOY').subtract(previous_scene.select('DOY')))
+            expected_value = ((current_scene.select('time').subtract(previous_scene.select('time')))
                                             .multiply(slope)
                                             .add(previous_scene.select(band_name)))
             # If the difference in expected and actual value is outside allowed bounds, mask the image
@@ -136,9 +149,9 @@ def cloud_temporal_filter(pheno_in, band_name, threshold_low, threshold_high, nu
                                  .addBands(difference.rename('reg_diff'))
                                  .addBands(expected_value.rename('reg_expected'))
                                  .addBands(previous_scene.select(band_name).rename('previous'))
-                                 .addBands(previous_scene.select('DOY').rename('previous_DOY'))
+                                 .addBands(previous_scene.select('time').rename('previous_time'))
                                  .addBands(next_scene.select(band_name).rename('next'))
-                                 .addBands(next_scene.select('DOY').rename('next_DOY')))
+                                 .addBands(next_scene.select('time').rename('next_time')))
 
     target_sequence = ee.List.sequence(0,ee.Number(pheno_in.size()).subtract(ee.Number(1)))
 
