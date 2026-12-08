@@ -51,8 +51,7 @@ def get_window_fit(input_collection, advance_window_width, following_window_widt
     window_end_date = target_date.advance(following_window_width, 'day');
     
     # Normal advance/following windows just collect data from before and after the target date
-    advance_window = input_collection.filterDate(window_start_date, target_date)
-    following_window = input_collection.filterDate(target_date, window_end_date)
+    window = input_collection.filterDate(window_start_date, window_end_date)
     
     # "Wrapped" windows also collect data from the end or start of the previous or following year, for dates close to the start/end of the year
     target_year = target_date.get('year')
@@ -63,7 +62,7 @@ def get_window_fit(input_collection, advance_window_width, following_window_widt
     def subtractYear(img):
         return  img.select(band_name).addBands((img.select('time').subtract(1)).toFloat())
     following_window_wrapped = (input_collection.filterDate(target_year_start,
-                                                            target_date.advance(-1,'year').advance(following_window_width,'day'))
+                                target_date.advance(-1,'year').advance(following_window_width,'day'))
                                                 .map(addYear))
     advance_window_wrapped = (input_collection.filterDate(target_date.advance(1,'year').advance(-advance_window_width,'day'), 
                                                            target_year_end)
@@ -71,8 +70,8 @@ def get_window_fit(input_collection, advance_window_width, following_window_widt
   
     # Wrapped data are only included if an option is specified at function input
     window = ee.Algorithms.If(wrap_data,
-                     advance_window.merge(following_window).merge(advance_window_wrapped).merge(following_window_wrapped),
-                     advance_window.merge(following_window))
+                              window.merge(advance_window_wrapped).merge(following_window_wrapped),
+                              window)
     window = ee.ImageCollection(window)
     
     # If there are NO images in the entire window, then some logic below fails. 
@@ -80,7 +79,7 @@ def get_window_fit(input_collection, advance_window_width, following_window_widt
     window = window.merge(ee.ImageCollection(collection_median.multiply(ee.Image(0.0))
                                                             .mask(ee.Image(0)))
                                                             .cast(collection_median.bandTypes(), ['time', band_name]))
-  
+    
   
     # ************************ Regression Fitting and Prediction ************************
     # Add squared day-of-year variable (for quadratic fit)
@@ -173,9 +172,10 @@ def get_window_fit(input_collection, advance_window_width, following_window_widt
             .addBands(neighborhood_min)
             .addBands(neighborhood_max)
             .addBands(neighborhood_stdev)
-            .addBands(linear_coeffs.select('constant_'+band_name))
-            .addBands(quadratic_coeffs.select('constant_'+band_name))
-            .rename(['median','time','prediction_filtered','clear_images','window_size','min','max','stdev','linear_coef','quadratic_coef']))
+            .addBands(linear_coeffs.select('time_'+band_name))
+            .addBands(quadratic_coeffs.select('time_sq_'+band_name))
+            .rename(['median','time','prediction_filtered','clear_images','window_size','min','max','stdev','linear_coef','quadratic_coef'])
+            .set('system:time_start', target_date.millis()))
 
   
   

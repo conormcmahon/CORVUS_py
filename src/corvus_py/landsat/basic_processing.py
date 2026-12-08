@@ -164,6 +164,39 @@ def get_temp_difference(img):
                   .subtract(nearby_climates.first().select('tmax')).subtract(273.15)
                   .rename('ST_air_diff')))
     return(new_img)
+    
+# Get difference between surface temperature and local air temperature
+#  This uses an updated model which leverages both the min and max temperatures
+#  Based on a simple linear model fit to some field air temperature loggers to predict  Landsat-like 10:30 AM temp
+def get_temp_difference_1030(img):
+    # Load DAYMET climatology data to extract
+    daymet_climatology = ee.ImageCollection("NASA/ORNL/DAYMET_V4")
+    date = img.date()
+    # Find the closest climate data to the target imagery
+    # Get all climate data within 3 days of target
+    nearby_climates = daymet_climatology.filterDate(date.advance(-3,'days'), date.advance(3,'days'))
+    # For each climate value, get time difference vs. target image
+    def func_npv(clim_img):
+        return clim_img.set(
+            'time_difference',
+            ee.Number(clim_img.get('system:time_start')).subtract(img.get('system:time_start')).abs()
+        )
+    nearby_climates = nearby_climates.map(func_npv)
+    # Sort by time difference (ascending)
+    nearby_climates.sort('time_difference')
+    # Add climate data (air temperature and relative land vs. air temperature) to input image
+    #   T_10:30 = T_max - 0.313 * (T_max - T_min)
+    #   Note - if using a simple sinusoidal model for daily temp, this works out to T_min ~ 4:00 AM
+    daily_variation = nearby_climates.first().select('tmax').subtract(nearby_climates.first().select('tmin'))
+    T_air_1030 = (nearby_climates.first().select('tmax')
+                    .subtract(daily_variation.multiply(0.313))
+                    .rename('ST_1030'))
+    ST_air_diff = img.select('ST').subtract(T_air_1030).subtract(273.15).rename('ST_air_diff')
+    new_img = (img.addBands(nearby_climates.first().select('tmin'))
+                  .addBands(nearby_climates.first().select('tmax'))
+                  .addBands(T_air_1030)
+                  .addBands(ST_air_diff))
+    return(new_img)
 
 # Get difference between surface temperature and local air temperature
 def get_temp_differnce_noancei(img):    

@@ -191,3 +191,59 @@ addDOY = func_eoq
 
 
 '''
+
+
+
+
+# Returns a collection with all images from Landsat 4, 5, 7, 8, and 9 within a given time period
+# Applies reflectance scaling factors and the cloud filter distributed with the product
+def get_collection_L5(date_start, date_stop, mask_clouds=1):
+
+    def landsat_cloud_mask_457(image): 
+        return basic_processing.landsat_cloud_mask_457(image, mask_clouds)
+    
+    collection_l5 = (ee.ImageCollection("LANDSAT/LT05/C02/T1_L2")
+                       .filterDate(date_start, date_stop)
+                       .map(basic_processing.landsat_rescale)
+                       .map(landsat_cloud_mask_457)
+                       .map(basic_processing.get_common_band_names_457))
+
+    return collection_l5
+
+
+    
+# Returns a collection with all images from Landsat 4, 5, 7, 8, and 9 within a given time period
+# Applies reflectance scaling factors and the cloud filter distributed with the product
+def get_collection_L7(date_start, date_stop, mask_clouds=1):
+
+    def landsat_cloud_mask_457(image): 
+        return basic_processing.landsat_cloud_mask_457(image, mask_clouds)
+        
+    collection_l7 = (ee.ImageCollection("LANDSAT/LE07/C02/T1_L2")
+                       .filterDate(date_start, date_stop)
+                       .map(basic_processing.landsat_rescale)
+                       .map(landsat_cloud_mask_457)
+                       .map(basic_processing.get_common_band_names_457))
+
+    return collection_l7
+
+
+
+# Returns a collection with all images from Landsat 4, 5, 7, 8, and 9 within a given time period
+# Applies reflectance scaling factors and the cloud filter distributed with the product
+def get_collection_L8(date_start, date_stop, mask_clouds=1):
+
+    def landsat_cloud_mask_89(image): 
+        return basic_processing.landsat_cloud_mask_89(image, mask_clouds)
+    
+    collection_l8 = (ee.ImageCollection("LANDSAT/LC08/C02/T1_L2")
+                       .filterDate(date_start, date_stop)
+                       .map(basic_processing.landsat_rescale)
+                       .map(landsat_cloud_mask_89)
+                       .map(basic_processing.get_common_band_names_89))
+    
+    return collection_l8
+
+
+
+
